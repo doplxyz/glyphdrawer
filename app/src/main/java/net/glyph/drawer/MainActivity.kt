@@ -164,24 +164,25 @@ fun MenuScreen() {                      // ← ctx引数を廃止
         order = order.toMutableList().apply { add(to.index, removeAt(from.index)) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // 状態インジケータ
-        Text(if (running) "常駐: 起動中" else "常駐: 停止中")
-        Spacer(Modifier.height(12.dp))
-
-        // メニュー本体（スクロール可能。項目が増えても画面外に消えない）
-        LazyColumn(
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .widthIn(min = 280.dp, max = 380.dp)  // 狭画面でも文字が切れにくい
-                .weight(1f)
+    // 画面中央（縦横とも）にメニュー一式を配置
+    Box(Modifier.fillMaxSize().padding(16.dp)) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // 状態インジケータ
+            Text(if (running) "常駐: 起動中" else "常駐: 停止中")
+            Spacer(Modifier.height(12.dp))
+
+            // メニュー本体（スクロール可能。項目が増えても画面外に消えない）
+            // fill=false: 収まるときは中身の高さ＝縦中央、あふれたら残り高さ内でスクロール
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .widthIn(min = 280.dp, max = 380.dp)  // 狭画面でも文字が切れにくい
+                    .weight(1f, fill = false)
+            ) {
             items(order, key = { it.name }) { id ->
                 ReorderableItem(reorderState, key = id.name) { isDragging ->
                     Surface(
@@ -257,12 +258,15 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                                 }
                             }
                             )
+                            // ≡ハンドル分の対称スペーサ（ボタン列を視覚的に中央へ）
+                            Spacer(Modifier.width(48.dp))
                         }
                     }
                 }
             }
         }
     }
+}
 }
 
 // ラベル生成（設定系は現在値を埋め込む）
