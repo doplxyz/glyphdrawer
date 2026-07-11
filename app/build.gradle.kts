@@ -37,6 +37,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
 
+    // メニューのドラッグ並び替え（LazyColumn用。Apache-2.0）
+    implementation("sh.calvin.reorderable:reorderable:2.4.3")
+
     // Service 上で Compose を動かすための ViewTree*（setViewTreeLifecycleOwner 等）の供給源
     implementation("androidx.lifecycle:lifecycle-runtime-android:2.9.4")
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")

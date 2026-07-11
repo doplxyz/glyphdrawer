@@ -10,6 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll   // ★これを追加
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,12 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import net.glyph.drawer.overlay.OverlayService
 import androidx.compose.ui.graphics.Color
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.ui.graphics.luminance
 
 
@@ -105,9 +111,8 @@ fun MenuScreen() {                      // ← ctx引数を廃止
     var canOverlay by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
-    // ★ 並び順：起動時に復元 → 状態に保持
+    // ★ 並び順：起動時に復元 → 状態に保持（ドラッグで入替え、ドロップ時に自動保存）
     var order by remember { mutableStateOf(loadMenuOrder(ctx)) }
-    var editMode by remember { mutableStateOf(false) }
 
     // ★ About/License ダイアログ表示フラグ
     var showAbout by remember { mutableStateOf(false) }
@@ -153,79 +158,64 @@ fun MenuScreen() {                      // ← ctx引数を廃止
         AboutDialog(onDismiss = { showAbout = false })
     }
 
-    Column(Modifier.padding(16.dp)) {
-        // 上段：編集モードのトグル＋保存ボタン
-        Box(Modifier.fillMaxSize()) {
-            // 画面中央に幅制限つきコンテナ（狭画面でも文字が切れにくい）
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(min = 280.dp, max = 380.dp)
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // 上段：編集トグルと保存ボタン（中央）
-                // 上段：編集トグル（1ボタン）— OFF時に自動保存／色で状態表示
-                val isEditing = editMode
-                val container = if (isEditing) Color(0xFF2E7D32) else Color(0xFFA5D6A7) // 濃緑 / 薄緑
-                val content   = if (isEditing) Color.White else Color.Black
+    // ★ ドラッグ並び替え：≡ハンドルを掴んで移動 → ドロップした瞬間に自動保存
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        order = order.toMutableList().apply { add(to.index, removeAt(from.index)) }
+    }
 
-                Button(
-                    onClick = {
-                        if (isEditing) {
-                            // 編集終了：保存して通常へ
-                            saveMenuOrder(ctx, order)
-                            editMode = false
-                        } else {
-                            // 編集開始
-                            editMode = true
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = container,
-                        contentColor = content
-                    )
-                ) {
-                    Text("メニュー並び替え / Menu layout change", maxLines = 1)
-                }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 状態インジケータ
+        Text(if (running) "常駐: 起動中" else "常駐: 停止中")
+        Spacer(Modifier.height(12.dp))
 
-                // 状態インジケータ
-                Text(if (running) "常駐: 起動中" else "常駐: 停止中")
-
-                // ボタン群（縦並び・中央）
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    order.forEachIndexed { idx, id ->
-                        MenuButton(
-                            label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha),
-                            tint = when (id) {
-                                MenuId.GLYPH_COLOR -> glyphColor
-                                MenuId.FRAME_COLOR -> frameColor
-                                else               -> null
-                            },
-                            enabled = when (id) {
-                                MenuId.OPEN -> canOverlay && !running
-                                MenuId.END  -> running
-                                else        -> true
-                            },
-                            editMode = editMode,
-                            canMoveUp = idx > 0,
-                            canMoveDown = idx < order.lastIndex,
-                            onMoveUp = {
-                                if (idx > 0) order = order.toMutableList().apply {
-                                    add(idx - 1, removeAt(idx))
-                                }
-                            },
-                            onMoveDown = {
-                                if (idx < order.lastIndex) order = order.toMutableList().apply {
-                                    add(idx + 1, removeAt(idx))
-                                }
-                            },
-                            onClick = {
+        // メニュー本体（スクロール可能。項目が増えても画面外に消えない）
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 380.dp)  // 狭画面でも文字が切れにくい
+                .weight(1f)
+        ) {
+            items(order, key = { it.name }) { id ->
+                ReorderableItem(reorderState, key = id.name) { isDragging ->
+                    Surface(
+                        shadowElevation = if (isDragging) 6.dp else 0.dp,
+                        color = Color.Transparent
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            // ≡ ドラッグハンドル
+                            IconButton(
+                                onClick = {},
+                                modifier = Modifier.draggableHandle(
+                                    onDragStopped = { saveMenuOrder(ctx, order) }
+                                )
+                            ) {
+                                Text("☰", fontSize = 20.sp)
+                            }
+                            MenuButton(
+                                label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha),
+                                tint = when (id) {
+                                    MenuId.GLYPH_COLOR -> glyphColor
+                                    MenuId.FRAME_COLOR -> frameColor
+                                    else               -> null
+                                },
+                                enabled = when (id) {
+                                    MenuId.OPEN -> canOverlay && !running
+                                    MenuId.END  -> running
+                                    else        -> true
+                                },
+                                modifier = Modifier.weight(1f),
+                                onClick = {
                                 when (id) {
                                     MenuId.PERMS -> {
                                         requestOverlayPermission(ctx)
@@ -266,7 +256,8 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                                     }
                                 }
                             }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -295,58 +286,33 @@ private fun menuLabel(
     MenuId.CANVAS_ALPHA -> "中央枠色 ${canvasAlpha}% / Canvas opacity ${canvasAlpha}%"
 }
 
-// === ここから差し替え（MenuButton の全文定義）============================
+// === メニューボタン単体（並び替えは呼び出し側の≡ハンドルが担当） =========
 @Composable
 private fun MenuButton(
     label: String,
     tint: Int?,               // 色設定ボタンは現在色をボタン背景で見せる（null=通常色）
     enabled: Boolean,
-    editMode: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
+    val btnColors = if (tint != null) {
+        val bg = Color(tint)
+        val fg = if (bg.luminance() > 0.5f) Color.Black else Color.White
+        ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg)
+    } else {
+        ButtonDefaults.buttonColors()
+    }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = btnColors,
+        modifier = modifier.heightIn(min = 48.dp) // 親指で押しやすい高さ
     ) {
-        if (editMode) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                androidx.compose.material3.IconButton(onClick = onMoveUp, enabled = canMoveUp) {
-                    Text("⬆️")
-                }
-                androidx.compose.material3.IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                    Text("⏬️")
-                }
-            }
-        }
-        val btnColors = if (tint != null) {
-            val bg = Color(tint)
-            val fg = if (bg.luminance() > 0.5f) Color.Black else Color.White
-            ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg)
-        } else {
-            ButtonDefaults.buttonColors()
-        }
-        androidx.compose.material3.Button(
-            onClick = onClick,
-            enabled = enabled,
-            colors = btnColors,
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp) // 親指で押しやすい高さ
-        ) {
-            Text(
-                label,
-                maxLines = 2,            // 日英併記でも省略しにくく
-                textAlign = TextAlign.Center
-            )
-        }
+        Text(
+            label,
+            maxLines = 2,            // 日英併記でも省略しにくく
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -435,6 +401,10 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Text("Kotlin standard library")
                 Text("Copyright (C) JetBrains s.r.o.")
                 Text("and Kotlin contributors.")
+                Text("Licensed under the Apache License, Version 2.0.")
+
+                Text("Reorderable (sh.calvin.reorderable)")
+                Text("Copyright (c) 2023 Calvin Liang")
                 Text("Licensed under the Apache License, Version 2.0.")
 
                 Text("※上記のほか、本アプリの Gradle 依存関係に含まれる")
