@@ -50,6 +50,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlin.math.max
 import kotlin.math.min
 import android.content.res.Configuration
+import net.glyph.drawer.GlyphSettings
 
 private const val CHANNEL_ID = "glyphdrawer_overlay"
 private const val NOTIF_ID = 1001
@@ -135,11 +136,33 @@ class OverlayService : LifecycleService() {
     private var isOpen by mutableStateOf(false)              // OPEN/CLOSE（5枚パネルもこれで開閉）
     private var canvasClosedByLimit by mutableStateOf(false) // 5枚到達でキャンバスが閉じたか
     private var overlayY by mutableIntStateOf(0)
+    private var overlayX by mutableIntStateOf(0)             // ★横位置（縮小時のみ動く）
+
+    // ★ 枠の倍率（100%基準・5%刻み。下限を割ったら100%へ戻る）
+    private var scalePct by mutableIntStateOf(100)
+
+    // ★ ユーザー設定（パネルOPEN時に読み直す。既定値は従来のハードコードと同じ）
+    private var scaleLimit = GlyphSettings.DEFAULT_SCALE_LIMIT
+    private var glyphColor by mutableStateOf(OverlayStyle.CURRENT_STROKE)
+    private var frameColor by mutableStateOf(Color(GlyphSettings.DEFAULT_FRAME_COLOR))
+    private var canvasBg by mutableStateOf(OverlayStyle.DRAW_BG)
+
+    private fun reloadSettings() {
+        scaleLimit = GlyphSettings.scaleLimit(this)
+        glyphColor = Color(GlyphSettings.glyphColor(this))
+        frameColor = Color(GlyphSettings.frameColor(this))
+        // 中央キャンバス：色味(EEEEFF)は固定、不透明度だけユーザー指定
+        val a = (GlyphSettings.canvasAlpha(this) * 255 / 100).coerceIn(0, 255)
+        canvasBg = Color(0xEE, 0xEE, 0xFF, a)
+        // 下限が現在倍率より上に変更されていたら100%へ戻す
+        if (scalePct != 100 && scalePct < scaleLimit) snapTo100()
+    }
 
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         savedOwner.performRestore()
+        reloadSettings()
         startForegroundNotifWithRetry()
 
         root = ComposeView(this).apply {
@@ -234,10 +257,24 @@ class OverlayService : LifecycleService() {
         sendBroadcast(i)
     }
 
-    /** キャンバス表示中だけ MATCH_PARENT／それ以外は WRAP_CONTENT */
-    private fun setWindowWidth(canvasVisible: Boolean) {
-        lp.width = if (canvasVisible) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
+    /** 100%かつキャンバス表示中だけ MATCH_PARENT／それ以外は WRAP_CONTENT */
+    private fun setWindowWidth(matchParent: Boolean) {
+        lp.width = if (matchParent) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
         lp.gravity = Gravity.TOP or Gravity.START
+        root?.let { wm.updateViewLayout(it, lp) }
+    }
+
+    /** ★倍率を1段階下げる（5%刻み）。下限を割ったら100%へ戻す */
+    private fun cycleScale() {
+        val next = scalePct - 5
+        if (next < scaleLimit) snapTo100() else scalePct = next
+    }
+
+    /** ★100%へ復帰：横位置を左端へ戻し、以後は上下スライドのみ */
+    private fun snapTo100() {
+        scalePct = 100
+        overlayX = 0
+        lp.x = 0
         root?.let { wm.updateViewLayout(it, lp) }
     }
 
@@ -251,11 +288,13 @@ class OverlayService : LifecycleService() {
         val showPanel = isOpen
         val showCanvas = isOpen && !canvasClosedByLimit
 
-        // ウインドウ幅はキャンバスの可視状態に同期
-        LaunchedEffect(showCanvas) { setWindowWidth(showCanvas) }
-        // CLOSE時にストックを必ず初期化
+        // ウインドウ幅はキャンバスの可視状態と倍率に同期（縮小時はWRAP_CONTENTで自由移動可）
+        LaunchedEffect(showCanvas, scalePct) { setWindowWidth(showCanvas && scalePct == 100) }
+        // OPEN時に設定を読み直し／CLOSE時にストックを必ず初期化
         LaunchedEffect(isOpen) {
-            if (!isOpen) {
+            if (isOpen) {
+                reloadSettings()
+            } else {
                 stocks.clear()
                 canvasClosedByLimit = false
                 current = emptyList()
@@ -267,10 +306,18 @@ class OverlayService : LifecycleService() {
                 .background(OverlayStyle.PANEL_BG)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            // ==== ヘッダ：左寄せ。上下ドラッグで位置移動 =======================
+            // ==== ヘッダ：左寄せ。ドラッグで位置移動 ============================
+            // 100%時: 上下スライドのみ／縮小時(95%以下): 自由移動
             Row(
-                modifier = Modifier.pointerInput(Unit) {
-                    detectVerticalDragGestures { _, dy -> moveOverlayBy(dy) }
+                modifier = Modifier.pointerInput(scalePct == 100) {
+                    if (scalePct == 100) {
+                        detectVerticalDragGestures { _, dy -> moveOverlayBy(0f, dy) }
+                    } else {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            moveOverlayBy(drag.x, drag.y)
+                        }
+                    }
                 },
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -289,9 +336,13 @@ class OverlayService : LifecycleService() {
                     // 戻る（CLR相当）→ ⏪
                     EmojiButton("⏪") {
                         if (stocks.isNotEmpty()) {
-                            stocks.removeLast()
+                            stocks.removeAt(stocks.lastIndex)   // removeLast()はminSdk26でlintエラーになるため
                             if (stocks.size < STOCK_MAX) canvasClosedByLimit = false
                         }
+                    }
+                    // ★ 倍率ボタン：タップごとに 100→95→90→…→下限→100 と巡回
+                    RoundButton(onClick = { cycleScale() }) {
+                        Text("$scalePct", fontSize = 12.sp, textAlign = TextAlign.Center)
                     }
                     // 終わる → ❌（前景通知除去→Self停止）
                     EmojiButton("❌") { endApp() }
@@ -319,12 +370,16 @@ class OverlayService : LifecycleService() {
             // 中央キャンバス（OPENで出る／CLOSEで消える／5枚到達で閉じる）
             if (showCanvas) {
                 Spacer(Modifier.height(8.dp))
+                // ★ 倍率に応じた実寸幅（100%時は従来のfillMaxWidthと同じ実効幅になる）
+                val dm = resources.displayMetrics
+                val screenWdp = dm.widthPixels / dm.density
+                val canvasWdp = (screenWdp * scalePct / 100f - 24f).coerceAtLeast(120f)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .width(canvasWdp.dp)
                         .aspectRatio(OverlayStyle.CANVAS_ASPECT)
-                        .border(width = 2.dp, color = Color.Red)   // ★赤い枠線を追加
-                        .background(OverlayStyle.DRAW_BG)
+                        .border(width = 2.dp, color = frameColor)  // ★外枠色（設定・既定は赤）
+                        .background(canvasBg)                      // ★中央の不透明度（設定）
                         .onSizeChanged { canvasSize = it }
                         .pointerInput(Unit) {
                             detectDragGestures(
@@ -355,7 +410,7 @@ class OverlayService : LifecycleService() {
                     Canvas(Modifier.fillMaxSize()) {
                         current.windowed(2) { (s, e) ->
                             drawLine(
-                                color = OverlayStyle.CURRENT_STROKE,
+                                color = glyphColor,   // ★グリフ色（設定・既定はオレンジ）
                                 start = s, end = e,
                                 strokeWidth = OverlayStyle.CURRENT_STROKE_WIDTH
                             )
@@ -437,12 +492,20 @@ class OverlayService : LifecycleService() {
         }
     }
 
-    // オーバーレイ位置移動（左固定のまま）
-    private fun moveOverlayBy(dy: Float) {
+    // オーバーレイ位置移動
+    // 100%時: dx=0で呼ばれ上下のみ／縮小時: 自由移動（画面内にクランプ）
+    private fun moveOverlayBy(dx: Float, dy: Float) {
+        overlayX = (overlayX + dx.toInt()).coerceIn(0, overlayMaxX())
         overlayY = (overlayY + dy.toInt()).coerceIn(overlayMinY(), overlayMaxY())
+        lp.x = overlayX
         lp.y = overlayY
         lp.gravity = Gravity.TOP or Gravity.START
         root?.let { wm.updateViewLayout(it, lp) }
+    }
+
+    private fun overlayMaxX(): Int {
+        val dm = resources.displayMetrics
+        return max(0, dm.widthPixels - (root?.width ?: 0))
     }
 
     private fun overlayMinY(): Int = 0

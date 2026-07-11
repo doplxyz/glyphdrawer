@@ -24,6 +24,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import net.glyph.drawer.overlay.OverlayService
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 
 class MainActivity : ComponentActivity() {
@@ -51,19 +52,23 @@ class MainActivity : ComponentActivity() {
 
 // ===== メニュー順序の保存/復元 =====
 private const val MENU_ORDER_PREF = "menu_order_pref"
-private const val MENU_ORDER_KEY  = "menu_order_v1"
+private const val MENU_ORDER_KEY  = "menu_order_v2"   // ★項目追加に伴い既定順を刷新（v1は破棄）
 
 // ボタンID
-// ★ 追加: ABOUT（権利情報）
-private enum class MenuId { PERMS, OPEN, MINIMIZE, ABOUT, END }
+// ★ 追加: SCALE_LIMIT（倍率下限）/ GLYPH_COLOR / FRAME_COLOR / CANVAS_ALPHA（オーバーレイ設定）
+private enum class MenuId { PERMS, OPEN, MINIMIZE, ABOUT, END, SCALE_LIMIT, GLYPH_COLOR, FRAME_COLOR, CANVAS_ALPHA }
 
-// 既定順（左→右）
+// 既定順（上→下）
 private val DefaultOrder = listOf(
-    MenuId.PERMS,     // 権限を開く
-    MenuId.OPEN,      // 手書きパネルを展開
-    MenuId.MINIMIZE,  // 設定画面最小化
-    MenuId.ABOUT,     // このアプリについて / ライセンス
-    MenuId.END        // 常駐終了
+    MenuId.OPEN,         // 手書きパネルを展開
+    MenuId.MINIMIZE,     // 設定画面最小化
+    MenuId.SCALE_LIMIT,  // 倍率下限
+    MenuId.GLYPH_COLOR,  // グリフ色
+    MenuId.FRAME_COLOR,  // 外枠色
+    MenuId.CANVAS_ALPHA, // 中央枠色（不透明度）
+    MenuId.END,          // 常駐終了
+    MenuId.PERMS,        // 権限を開く
+    MenuId.ABOUT         // このアプリについて / ライセンス
 )
 
 // 保存：カンマ区切り
@@ -106,6 +111,12 @@ fun MenuScreen() {                      // ← ctx引数を廃止
 
     // ★ About/License ダイアログ表示フラグ
     var showAbout by remember { mutableStateOf(false) }
+
+    // ★ オーバーレイ設定（タップで巡回 → 即保存。サービスはパネルOPEN時に読み直す）
+    var scaleLimit  by remember { mutableStateOf(GlyphSettings.scaleLimit(ctx)) }
+    var glyphColor  by remember { mutableStateOf(GlyphSettings.glyphColor(ctx)) }
+    var frameColor  by remember { mutableStateOf(GlyphSettings.frameColor(ctx)) }
+    var canvasAlpha by remember { mutableStateOf(GlyphSettings.canvasAlpha(ctx)) }
 
     // === 既存：権限・復帰のDisposableEffectなど（あなたの元コードを残す） ===
     DisposableEffect(lifecycleOwner) {
@@ -190,7 +201,12 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                 ) {
                     order.forEachIndexed { idx, id ->
                         MenuButton(
-                            id = id,
+                            label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha),
+                            tint = when (id) {
+                                MenuId.GLYPH_COLOR -> glyphColor
+                                MenuId.FRAME_COLOR -> frameColor
+                                else               -> null
+                            },
                             enabled = when (id) {
                                 MenuId.OPEN -> canOverlay && !running
                                 MenuId.END  -> running
@@ -229,6 +245,25 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                                         stopOverlayFromMenu(ctx)
                                         running = false
                                     }
+                                    // ★ 設定系：タップで選択肢を巡回 → 即保存
+                                    MenuId.SCALE_LIMIT -> {
+                                        scaleLimit = GlyphSettings.next(GlyphSettings.SCALE_LIMIT_CHOICES, scaleLimit)
+                                        GlyphSettings.setScaleLimit(ctx, scaleLimit)
+                                    }
+                                    MenuId.GLYPH_COLOR -> {
+                                        val cur = GlyphSettings.paletteNameOf(glyphColor)
+                                        glyphColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
+                                        GlyphSettings.setGlyphColor(ctx, glyphColor)
+                                    }
+                                    MenuId.FRAME_COLOR -> {
+                                        val cur = GlyphSettings.paletteNameOf(frameColor)
+                                        frameColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
+                                        GlyphSettings.setFrameColor(ctx, frameColor)
+                                    }
+                                    MenuId.CANVAS_ALPHA -> {
+                                        canvasAlpha = GlyphSettings.next(GlyphSettings.CANVAS_ALPHA_CHOICES, canvasAlpha)
+                                        GlyphSettings.setCanvasAlpha(ctx, canvasAlpha)
+                                    }
                                 }
                             }
                         )
@@ -239,10 +274,32 @@ fun MenuScreen() {                      // ← ctx引数を廃止
     }
 }
 
+// ラベル生成（設定系は現在値を埋め込む）
+private fun menuLabel(
+    id: MenuId,
+    scaleLimit: Int,
+    glyphColor: Int,
+    frameColor: Int,
+    canvasAlpha: Int
+): String = when (id) {
+    MenuId.PERMS        -> "権限を開く / Open permissions"
+    MenuId.OPEN         -> "手書きパネルを展開 / Open overlay"
+    MenuId.MINIMIZE     -> "設定画面最小化 / Minimize"
+    MenuId.ABOUT        -> "このアプリについて / About & License"
+    MenuId.END          -> "常駐終了 / End service"
+    MenuId.SCALE_LIMIT  -> "倍率下限 ${scaleLimit}% / Min zoom ${scaleLimit}%"
+    MenuId.GLYPH_COLOR  -> GlyphSettings.paletteNameOf(glyphColor)
+        .let { "グリフ色 ${it.ja} / Glyph color: ${it.en}" }
+    MenuId.FRAME_COLOR  -> GlyphSettings.paletteNameOf(frameColor)
+        .let { "外枠色 ${it.ja} / Frame color: ${it.en}" }
+    MenuId.CANVAS_ALPHA -> "中央枠色 ${canvasAlpha}% / Canvas opacity ${canvasAlpha}%"
+}
+
 // === ここから差し替え（MenuButton の全文定義）============================
 @Composable
 private fun MenuButton(
-    id: MenuId,
+    label: String,
+    tint: Int?,               // 色設定ボタンは現在色をボタン背景で見せる（null=通常色）
     enabled: Boolean,
     editMode: Boolean,
     canMoveUp: Boolean,
@@ -251,14 +308,6 @@ private fun MenuButton(
     onMoveDown: () -> Unit,
     onClick: () -> Unit
 ) {
-    val label = when (id) {
-        MenuId.PERMS    -> "権限を開く / Open permissions"
-        MenuId.OPEN     -> "手書きパネルを展開 / Open overlay"
-        MenuId.MINIMIZE -> "設定画面最小化 / Minimize"
-        MenuId.ABOUT    -> "このアプリについて / About & License"
-        MenuId.END      -> "常駐終了 / End service"
-    }
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -277,9 +326,17 @@ private fun MenuButton(
                 }
             }
         }
+        val btnColors = if (tint != null) {
+            val bg = Color(tint)
+            val fg = if (bg.luminance() > 0.5f) Color.Black else Color.White
+            ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg)
+        } else {
+            ButtonDefaults.buttonColors()
+        }
         androidx.compose.material3.Button(
             onClick = onClick,
             enabled = enabled,
+            colors = btnColors,
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp) // 親指で押しやすい高さ
@@ -357,7 +414,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
             ) {
                 Text("【アプリについて】")
                 Text("アプリ名: GlyphDrawer")
-                Text("バージョン: 1.5.3")
+                Text("バージョン: ${BuildConfig.VERSION_NAME}")   // ★ ハードコード廃止（ズレ防止）
 
                 Spacer(Modifier.height(8.dp))
 
