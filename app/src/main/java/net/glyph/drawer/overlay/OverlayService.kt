@@ -146,6 +146,7 @@ class OverlayService : LifecycleService() {
     private var glyphColor by mutableStateOf(OverlayStyle.CURRENT_STROKE)
     private var frameColor by mutableStateOf(Color(GlyphSettings.DEFAULT_FRAME_COLOR))
     private var canvasBg by mutableStateOf(OverlayStyle.DRAW_BG)
+    private var stockBg by mutableStateOf(OverlayStyle.STOCK_SLOT_BG)
 
     private fun reloadSettings() {
         scaleLimit = GlyphSettings.scaleLimit(this)
@@ -154,6 +155,9 @@ class OverlayService : LifecycleService() {
         // 中央キャンバス：色味(EEEEFF)は固定、不透明度だけユーザー指定
         val a = (GlyphSettings.canvasAlpha(this) * 255 / 100).coerceIn(0, 255)
         canvasBg = Color(0xEE, 0xEE, 0xFF, a)
+        // 5枚ストック枠：白ベース、不透明度は中央枠と独立（100%=透過なしまで可）
+        val sa = (GlyphSettings.stockAlpha(this) * 255 / 100).coerceIn(0, 255)
+        stockBg = Color(0xFF, 0xFF, 0xFF, sa)
         // 下限が現在倍率より上に変更されていたら100%へ戻す
         if (scalePct != 100 && scalePct < scaleLimit) snapTo100()
     }
@@ -361,7 +365,7 @@ class OverlayService : LifecycleService() {
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
-                                .background(OverlayStyle.STOCK_SLOT_BG)
+                                .background(stockBg)   // ★不透明度は独立設定（既定22%）
                         ) { if (stroke != null) Thumbnail(stroke) }
                     }
                 }
@@ -483,7 +487,7 @@ class OverlayService : LifecycleService() {
             // 位置も大きさも「元キャンバス基準」を維持（＝左上アンカー）
             stroke.points.windowed(2) { (s, e) ->
                 drawLine(
-                    color = OverlayStyle.STOCK_STROKE,
+                    color = glyphColor,   // ★サムネの線もグリフ色設定に連動
                     start = Offset(s.x * scale + offX, s.y * scale + offY),
                     end = Offset(e.x * scale + offX, e.y * scale + offY),
                     strokeWidth = OverlayStyle.THUMB_STROKE_WIDTH

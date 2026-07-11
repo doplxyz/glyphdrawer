@@ -19,8 +19,8 @@ android {
         applicationId = "net.glyph.drawer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3          // リリースごとに +1 する
-        versionName = "1.6.2"
+        versionCode = 4          // リリースごとに +1 する
+        versionName = "1.6.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -58,11 +58,11 @@ class MainActivity : ComponentActivity() {
 
 // ===== メニュー順序の保存/復元 =====
 private const val MENU_ORDER_PREF = "menu_order_pref"
-private const val MENU_ORDER_KEY  = "menu_order_v2"   // ★項目追加に伴い既定順を刷新（v1は破棄）
+private const val MENU_ORDER_KEY  = "menu_order_v3"   // ★項目追加のたびに既定順を刷新
 
 // ボタンID
-// ★ 追加: SCALE_LIMIT（倍率下限）/ GLYPH_COLOR / FRAME_COLOR / CANVAS_ALPHA（オーバーレイ設定）
-private enum class MenuId { PERMS, OPEN, MINIMIZE, ABOUT, END, SCALE_LIMIT, GLYPH_COLOR, FRAME_COLOR, CANVAS_ALPHA }
+// ★ 追加: SCALE_LIMIT（倍率下限）/ GLYPH_COLOR / FRAME_COLOR / CANVAS_ALPHA / STOCK_ALPHA（オーバーレイ設定）
+private enum class MenuId { PERMS, OPEN, MINIMIZE, ABOUT, END, SCALE_LIMIT, GLYPH_COLOR, FRAME_COLOR, CANVAS_ALPHA, STOCK_ALPHA }
 
 // 既定順（上→下）
 private val DefaultOrder = listOf(
@@ -72,6 +72,7 @@ private val DefaultOrder = listOf(
     MenuId.GLYPH_COLOR,  // グリフ色
     MenuId.FRAME_COLOR,  // 外枠色
     MenuId.CANVAS_ALPHA, // 中央枠色（不透明度）
+    MenuId.STOCK_ALPHA,  // グリフ5枚枠色（不透明度）
     MenuId.END,          // 常駐終了
     MenuId.PERMS,        // 権限を開く
     MenuId.ABOUT         // このアプリについて / ライセンス
@@ -122,6 +123,7 @@ fun MenuScreen() {                      // ← ctx引数を廃止
     var glyphColor  by remember { mutableStateOf(GlyphSettings.glyphColor(ctx)) }
     var frameColor  by remember { mutableStateOf(GlyphSettings.frameColor(ctx)) }
     var canvasAlpha by remember { mutableStateOf(GlyphSettings.canvasAlpha(ctx)) }
+    var stockAlpha  by remember { mutableStateOf(GlyphSettings.stockAlpha(ctx)) }
 
     // === 既存：権限・復帰のDisposableEffectなど（あなたの元コードを残す） ===
     DisposableEffect(lifecycleOwner) {
@@ -204,7 +206,7 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                                 Text("☰", fontSize = 20.sp)
                             }
                             MenuButton(
-                                label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha),
+                                label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha, stockAlpha),
                                 tint = when (id) {
                                     MenuId.GLYPH_COLOR -> glyphColor
                                     MenuId.FRAME_COLOR -> frameColor
@@ -255,6 +257,10 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                                         canvasAlpha = GlyphSettings.next(GlyphSettings.CANVAS_ALPHA_CHOICES, canvasAlpha)
                                         GlyphSettings.setCanvasAlpha(ctx, canvasAlpha)
                                     }
+                                    MenuId.STOCK_ALPHA -> {
+                                        stockAlpha = GlyphSettings.next(GlyphSettings.STOCK_ALPHA_CHOICES, stockAlpha)
+                                        GlyphSettings.setStockAlpha(ctx, stockAlpha)
+                                    }
                                 }
                             }
                             )
@@ -275,7 +281,8 @@ private fun menuLabel(
     scaleLimit: Int,
     glyphColor: Int,
     frameColor: Int,
-    canvasAlpha: Int
+    canvasAlpha: Int,
+    stockAlpha: Int
 ): String = when (id) {
     MenuId.PERMS        -> "権限を開く / Open permissions"
     MenuId.OPEN         -> "手書きパネルを展開 / Open overlay"
@@ -288,6 +295,7 @@ private fun menuLabel(
     MenuId.FRAME_COLOR  -> GlyphSettings.paletteNameOf(frameColor)
         .let { "外枠色 ${it.ja} / Frame color: ${it.en}" }
     MenuId.CANVAS_ALPHA -> "中央枠色 ${canvasAlpha}% / Canvas opacity ${canvasAlpha}%"
+    MenuId.STOCK_ALPHA  -> "グリフ5枚枠色 ${stockAlpha}% / Stock panel opacity ${stockAlpha}%"
 }
 
 // === メニューボタン単体（並び替えは呼び出し側の≡ハンドルが担当） =========
