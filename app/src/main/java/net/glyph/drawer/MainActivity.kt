@@ -56,46 +56,57 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// ===== メニュー順序の保存/復元 =====
-private const val MENU_ORDER_PREF = "menu_order_pref"
-private const val MENU_ORDER_KEY  = "menu_order_v3"   // ★項目追加のたびに既定順を刷新
-
+// ===== メニュー項目の分類 =====
 // ボタンID
-// ★ 追加: SCALE_LIMIT（倍率下限）/ GLYPH_COLOR / FRAME_COLOR / CANVAS_ALPHA / STOCK_ALPHA（オーバーレイ設定）
-private enum class MenuId { PERMS, OPEN, MINIMIZE, ABOUT, END, SCALE_LIMIT, GLYPH_COLOR, FRAME_COLOR, CANVAS_ALPHA, STOCK_ALPHA }
+private enum class MenuId {
+    PERMS, OPEN, MINIMIZE, ABOUT, END,
+    SCALE_LIMIT, GLYPH_COLOR, FRAME_COLOR, CANVAS_ALPHA, STOCK_ALPHA,
+    SHADOW_ENABLED, SHADOW_COLOR
+}
 
-// 既定順（上→下）
-private val DefaultOrder = listOf(
-    MenuId.OPEN,         // 手書きパネルを展開
-    MenuId.MINIMIZE,     // 設定画面最小化
-    MenuId.SCALE_LIMIT,  // 倍率下限
-    MenuId.GLYPH_COLOR,  // グリフ色
-    MenuId.FRAME_COLOR,  // 外枠色
-    MenuId.CANVAS_ALPHA, // 中央枠色（不透明度）
-    MenuId.STOCK_ALPHA,  // グリフ5枚枠色（不透明度）
-    MenuId.END,          // 常駐終了
-    MenuId.PERMS,        // 権限を開く
-    MenuId.ABOUT         // このアプリについて / ライセンス
+// ★ 常にメインメニューに含まれる必須項目（設定へは仕舞えない）
+private val FixedMenuIds = listOf(MenuId.OPEN, MenuId.MINIMIZE, MenuId.END)
+
+// ★ メインメニューの既定表示（初回起動時はこれだけが表示される）
+private val MainDefaultOrder = FixedMenuIds
+
+// ★「設定」に仕舞える項目の既定順（設定画面での表示順。並び替えは不要）
+private val SettingsDefaultOrder = listOf(
+    MenuId.SCALE_LIMIT,    // 倍率下限
+    MenuId.GLYPH_COLOR,    // グリフ色
+    MenuId.SHADOW_ENABLED, // なぞり線シャドウ ON/OFF
+    MenuId.SHADOW_COLOR,   // シャドウ色
+    MenuId.FRAME_COLOR,    // 外枠色
+    MenuId.CANVAS_ALPHA,   // 中央枠色
+    MenuId.STOCK_ALPHA,    // グリフ5枚枠色
+    MenuId.PERMS,          // 権限を開く
+    MenuId.ABOUT           // このアプリについて / ライセンス
 )
 
+// ===== メインメニューの並び順の保存/復元 =====
+// ★ メインメニューに表示中の項目（固定3項目＋任意で表に出した設定項目）はドラッグで並び替え可能。
+//    「設定」に仕舞われている項目は並び替え不要（☆タップで表に追加するだけ）。
+private const val MENU_ORDER_PREF = "menu_order_pref"
+private const val MAIN_ORDER_KEY  = "main_order_v1"
+
 // 保存：カンマ区切り
-private fun saveMenuOrder(ctx: android.content.Context, order: List<MenuId>) {
+private fun saveMainOrder(ctx: android.content.Context, order: List<MenuId>) {
     val joined = order.joinToString(",") { it.name }
     val sp = ctx.getSharedPreferences(MENU_ORDER_PREF, android.content.Context.MODE_PRIVATE)
-    sp.edit().putString(MENU_ORDER_KEY, joined).apply()
+    sp.edit().putString(MAIN_ORDER_KEY, joined).apply()
 }
 
-// 復元：未知値は既定にフォールバック
-private fun loadMenuOrder(ctx: android.content.Context): List<MenuId> {
+// 復元：未知値は除外。固定3項目が欠けていたら先頭に補完
+private fun loadMainOrder(ctx: android.content.Context): List<MenuId> {
     val sp = ctx.getSharedPreferences(MENU_ORDER_PREF, android.content.Context.MODE_PRIVATE)
-    val s = sp.getString(MENU_ORDER_KEY, null) ?: return DefaultOrder
-    val parsed = s.split(",").mapNotNull { runCatching { MenuId.valueOf(it) }.getOrNull() }
-    // 既定と差異があっても「既定の集合」に射影して順序だけ尊重
-    val canonical = DefaultOrder.toSet()
-    val compact = parsed.filter { it in canonical }.distinct()
-    val missing = DefaultOrder.filter { it !in compact }
-    return (compact + missing).take(DefaultOrder.size)
+    val s = sp.getString(MAIN_ORDER_KEY, null) ?: return MainDefaultOrder
+    val parsed = s.split(",")
+        .mapNotNull { runCatching { MenuId.valueOf(it) }.getOrNull() }
+        .distinct()
+    val missingFixed = FixedMenuIds.filter { it !in parsed }
+    return missingFixed + parsed
 }
+
 // === 追加：サービス起動状態の読取 ============================
 private fun loadOverlayRunning(ctx: android.content.Context): Boolean {
     val sp = ctx.getSharedPreferences("overlay_state_pref", android.content.Context.MODE_PRIVATE)
@@ -112,18 +123,25 @@ fun MenuScreen() {                      // ← ctx引数を廃止
     var canOverlay by remember { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
 
-    // ★ 並び順：起動時に復元 → 状態に保持（ドラッグで入替え、ドロップ時に自動保存）
-    var order by remember { mutableStateOf(loadMenuOrder(ctx)) }
+    // ★ メインメニューの並び順：起動時に復元 → 状態に保持（ドラッグで入替え、ドロップ時に自動保存）
+    var mainOrder by remember { mutableStateOf(loadMainOrder(ctx)) }
+    // ★「設定」画面を開いているか
+    var showSettings by remember { mutableStateOf(false) }
 
     // ★ About/License ダイアログ表示フラグ
     var showAbout by remember { mutableStateOf(false) }
 
     // ★ オーバーレイ設定（タップで巡回 → 即保存。サービスはパネルOPEN時に読み直す）
-    var scaleLimit  by remember { mutableStateOf(GlyphSettings.scaleLimit(ctx)) }
-    var glyphColor  by remember { mutableStateOf(GlyphSettings.glyphColor(ctx)) }
-    var frameColor  by remember { mutableStateOf(GlyphSettings.frameColor(ctx)) }
-    var canvasAlpha by remember { mutableStateOf(GlyphSettings.canvasAlpha(ctx)) }
-    var stockAlpha  by remember { mutableStateOf(GlyphSettings.stockAlpha(ctx)) }
+    var scaleLimit    by remember { mutableStateOf(GlyphSettings.scaleLimit(ctx)) }
+    var glyphColor    by remember { mutableStateOf(GlyphSettings.glyphColor(ctx)) }
+    var frameColor    by remember { mutableStateOf(GlyphSettings.frameColor(ctx)) }
+    var canvasAlpha   by remember { mutableStateOf(GlyphSettings.canvasAlpha(ctx)) }
+    var stockAlpha    by remember { mutableStateOf(GlyphSettings.stockAlpha(ctx)) }
+    var shadowEnabled by remember { mutableStateOf(GlyphSettings.shadowEnabled(ctx)) }
+    var shadowColor   by remember { mutableStateOf(GlyphSettings.shadowColor(ctx)) }
+
+    // ★「設定」を開いている間は端末の「戻る」でメインメニューへ復帰
+    androidx.activity.compose.BackHandler(enabled = showSettings) { showSettings = false }
 
     // === 既存：権限・復帰のDisposableEffectなど（あなたの元コードを残す） ===
     DisposableEffect(lifecycleOwner) {
@@ -160,31 +178,158 @@ fun MenuScreen() {                      // ← ctx引数を廃止
         AboutDialog(onDismiss = { showAbout = false })
     }
 
-    // ★ ドラッグ並び替え：≡ハンドルを掴んで移動 → ドロップした瞬間に自動保存
-    val listState = rememberLazyListState()
-    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-        order = order.toMutableList().apply { add(to.index, removeAt(from.index)) }
+    // ボタンの挙動・見た目はメイン/設定どちらの画面でも共通
+    val labelOf: (MenuId) -> String = { id ->
+        menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha, stockAlpha, shadowEnabled, shadowColor)
+    }
+    val tintOf: (MenuId) -> Int? = { id ->
+        when (id) {
+            MenuId.GLYPH_COLOR  -> glyphColor
+            MenuId.FRAME_COLOR  -> frameColor
+            MenuId.SHADOW_COLOR -> shadowColor
+            else                -> null
+        }
+    }
+    val isEnabled: (MenuId) -> Boolean = { id ->
+        when (id) {
+            MenuId.OPEN -> canOverlay && !running
+            MenuId.END  -> running
+            else        -> true
+        }
+    }
+    val onMenuClick: (MenuId) -> Unit = { id ->
+        when (id) {
+            MenuId.PERMS -> {
+                requestOverlayPermission(ctx)
+            }
+            MenuId.OPEN -> {
+                startOverlayService(ctx)
+                running = true
+            }
+            MenuId.MINIMIZE -> {
+                minimizeApp(ctx)
+            }
+            MenuId.ABOUT -> {
+                // ★ About / License ダイアログを開く
+                showAbout = true
+            }
+            MenuId.END -> {
+                stopOverlayFromMenu(ctx)
+                running = false
+            }
+            // ★ 設定系：タップで選択肢を巡回 → 即保存
+            MenuId.SCALE_LIMIT -> {
+                scaleLimit = GlyphSettings.next(GlyphSettings.SCALE_LIMIT_CHOICES, scaleLimit)
+                GlyphSettings.setScaleLimit(ctx, scaleLimit)
+            }
+            MenuId.GLYPH_COLOR -> {
+                val cur = GlyphSettings.paletteNameOf(glyphColor)
+                glyphColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
+                GlyphSettings.setGlyphColor(ctx, glyphColor)
+            }
+            MenuId.FRAME_COLOR -> {
+                val cur = GlyphSettings.paletteNameOf(frameColor)
+                frameColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
+                GlyphSettings.setFrameColor(ctx, frameColor)
+            }
+            MenuId.CANVAS_ALPHA -> {
+                canvasAlpha = GlyphSettings.next(GlyphSettings.CANVAS_ALPHA_CHOICES, canvasAlpha)
+                GlyphSettings.setCanvasAlpha(ctx, canvasAlpha)
+            }
+            MenuId.STOCK_ALPHA -> {
+                stockAlpha = GlyphSettings.next(GlyphSettings.STOCK_ALPHA_CHOICES, stockAlpha)
+                GlyphSettings.setStockAlpha(ctx, stockAlpha)
+            }
+            // ★ なぞり線シャドウ：ON/OFFはタップで反転、色は巡回。ともに即保存
+            MenuId.SHADOW_ENABLED -> {
+                shadowEnabled = !shadowEnabled
+                GlyphSettings.setShadowEnabled(ctx, shadowEnabled)
+            }
+            MenuId.SHADOW_COLOR -> {
+                val cur = GlyphSettings.paletteNameOf(shadowColor)
+                shadowColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
+                GlyphSettings.setShadowColor(ctx, shadowColor)
+            }
+        }
     }
 
     // 画面中央（縦横とも）にメニュー一式を配置
     Box(Modifier.fillMaxSize().padding(16.dp)) {
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // 状態インジケータ
-            Text(if (running) "常駐: 起動中" else "常駐: 停止中")
-            Spacer(Modifier.height(12.dp))
+        if (showSettings) {
+            SettingsContent(
+                modifier = Modifier.align(Alignment.Center),
+                hiddenItems = SettingsDefaultOrder.filter { it !in mainOrder },
+                labelOf = labelOf,
+                tintOf = tintOf,
+                isEnabled = isEnabled,
+                onClick = onMenuClick,
+                onAddToMain = { id ->
+                    mainOrder = mainOrder + id
+                    saveMainOrder(ctx, mainOrder)
+                },
+                onBack = { showSettings = false }
+            )
+        } else {
+            MainMenuContent(
+                modifier = Modifier.align(Alignment.Center),
+                running = running,
+                order = mainOrder,
+                labelOf = labelOf,
+                tintOf = tintOf,
+                isEnabled = isEnabled,
+                onClick = onMenuClick,
+                onReorder = { from, to ->
+                    mainOrder = mainOrder.toMutableList().apply { add(to, removeAt(from)) }
+                },
+                onReorderSaved = { saveMainOrder(ctx, mainOrder) },
+                onRemoveFromMain = { id ->
+                    if (id !in FixedMenuIds) {
+                        mainOrder = mainOrder - id
+                        saveMainOrder(ctx, mainOrder)
+                    }
+                },
+                onOpenSettings = { showSettings = true }
+            )
+        }
+    }
+}
 
-            // メニュー本体（スクロール可能。項目が増えても画面外に消えない）
-            // fill=false: 収まるときは中身の高さ＝縦中央、あふれたら残り高さ内でスクロール
-            LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .widthIn(min = 280.dp, max = 380.dp)  // 狭画面でも文字が切れにくい
-                    .weight(1f, fill = false)
-            ) {
+// ===== メイン画面：固定3項目 + 任意で表に出した設定項目（ドラッグで並び替え可） + 「設定」への入口 =====
+@Composable
+private fun MainMenuContent(
+    modifier: Modifier = Modifier,
+    running: Boolean,
+    order: List<MenuId>,
+    labelOf: (MenuId) -> String,
+    tintOf: (MenuId) -> Int?,
+    isEnabled: (MenuId) -> Boolean,
+    onClick: (MenuId) -> Unit,
+    onReorder: (from: Int, to: Int) -> Unit,
+    onReorderSaved: () -> Unit,
+    onRemoveFromMain: (MenuId) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        onReorder(from.index, to.index)
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 状態インジケータ
+        Text(if (running) "常駐: 起動中" else "常駐: 停止中")
+        Spacer(Modifier.height(12.dp))
+
+        // ★ メニュー本体：☰ハンドルでドラッグ並び替え → ドロップした瞬間に自動保存
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 380.dp)
+                .weight(1f, fill = false)
+        ) {
             items(order, key = { it.name }) { id ->
                 ReorderableItem(reorderState, key = id.name) { isDragging ->
                     Surface(
@@ -200,79 +345,99 @@ fun MenuScreen() {                      // ← ctx引数を廃止
                             IconButton(
                                 onClick = {},
                                 modifier = Modifier.draggableHandle(
-                                    onDragStopped = { saveMenuOrder(ctx, order) }
+                                    onDragStopped = onReorderSaved
                                 )
                             ) {
                                 Text("☰", fontSize = 20.sp)
                             }
                             MenuButton(
-                                label = menuLabel(id, scaleLimit, glyphColor, frameColor, canvasAlpha, stockAlpha),
-                                tint = when (id) {
-                                    MenuId.GLYPH_COLOR -> glyphColor
-                                    MenuId.FRAME_COLOR -> frameColor
-                                    else               -> null
-                                },
-                                enabled = when (id) {
-                                    MenuId.OPEN -> canOverlay && !running
-                                    MenuId.END  -> running
-                                    else        -> true
-                                },
+                                label = labelOf(id),
+                                tint = tintOf(id),
+                                enabled = isEnabled(id),
                                 modifier = Modifier.weight(1f),
-                                onClick = {
-                                when (id) {
-                                    MenuId.PERMS -> {
-                                        requestOverlayPermission(ctx)
-                                    }
-                                    MenuId.OPEN -> {
-                                        startOverlayService(ctx)
-                                        running = true
-                                    }
-                                    MenuId.MINIMIZE -> {
-                                        minimizeApp(ctx)
-                                    }
-                                    MenuId.ABOUT -> {
-                                        // ★ About / License ダイアログを開く
-                                        showAbout = true
-                                    }
-                                    MenuId.END -> {
-                                        stopOverlayFromMenu(ctx)
-                                        running = false
-                                    }
-                                    // ★ 設定系：タップで選択肢を巡回 → 即保存
-                                    MenuId.SCALE_LIMIT -> {
-                                        scaleLimit = GlyphSettings.next(GlyphSettings.SCALE_LIMIT_CHOICES, scaleLimit)
-                                        GlyphSettings.setScaleLimit(ctx, scaleLimit)
-                                    }
-                                    MenuId.GLYPH_COLOR -> {
-                                        val cur = GlyphSettings.paletteNameOf(glyphColor)
-                                        glyphColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
-                                        GlyphSettings.setGlyphColor(ctx, glyphColor)
-                                    }
-                                    MenuId.FRAME_COLOR -> {
-                                        val cur = GlyphSettings.paletteNameOf(frameColor)
-                                        frameColor = GlyphSettings.next(GlyphSettings.PALETTE, cur).argb
-                                        GlyphSettings.setFrameColor(ctx, frameColor)
-                                    }
-                                    MenuId.CANVAS_ALPHA -> {
-                                        canvasAlpha = GlyphSettings.next(GlyphSettings.CANVAS_ALPHA_CHOICES, canvasAlpha)
-                                        GlyphSettings.setCanvasAlpha(ctx, canvasAlpha)
-                                    }
-                                    MenuId.STOCK_ALPHA -> {
-                                        stockAlpha = GlyphSettings.next(GlyphSettings.STOCK_ALPHA_CHOICES, stockAlpha)
-                                        GlyphSettings.setStockAlpha(ctx, stockAlpha)
-                                    }
+                                onClick = { onClick(id) }
+                            )
+                            // ★ 設定由来の項目のみ：タップで「設定」へ戻す
+                            if (id !in FixedMenuIds) {
+                                IconButton(onClick = { onRemoveFromMain(id) }) {
+                                    Text("★", fontSize = 20.sp)
                                 }
                             }
-                            )
-                            // ≡ハンドル分の対称スペーサ（ボタン列を視覚的に中央へ）
-                            Spacer(Modifier.width(48.dp))
                         }
                     }
                 }
             }
         }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 380.dp)
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Text("設定 / Setting")
+        }
     }
 }
+
+// ===== 設定画面：仕舞われた項目を一覧表示（並び替え不要）・☆タップで表(メインメニュー)へ追加 =====
+@Composable
+private fun SettingsContent(
+    modifier: Modifier = Modifier,
+    hiddenItems: List<MenuId>,
+    labelOf: (MenuId) -> String,
+    tintOf: (MenuId) -> Int?,
+    isEnabled: (MenuId) -> Boolean,
+    onClick: (MenuId) -> Unit,
+    onAddToMain: (MenuId) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.widthIn(min = 280.dp, max = 380.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("← 戻る / Back") }
+        }
+        Text("設定 / Setting")
+        Spacer(Modifier.height(12.dp))
+
+        if (hiddenItems.isEmpty()) {
+            Text("表に表示していない項目はありません / Nothing hidden")
+        }
+
+        // ★ ☆タップ：表(メインメニュー)に追加（即保存）。この一覧自体は並び替え不要
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 380.dp)
+                .weight(1f, fill = false)
+        ) {
+            items(hiddenItems, key = { it.name }) { id ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MenuButton(
+                        label = labelOf(id),
+                        tint = tintOf(id),
+                        enabled = isEnabled(id),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onClick(id) }
+                    )
+                    IconButton(onClick = { onAddToMain(id) }) {
+                        Text("☆", fontSize = 20.sp)
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ラベル生成（設定系は現在値を埋め込む）
@@ -282,7 +447,9 @@ private fun menuLabel(
     glyphColor: Int,
     frameColor: Int,
     canvasAlpha: Int,
-    stockAlpha: Int
+    stockAlpha: Int,
+    shadowEnabled: Boolean,
+    shadowColor: Int
 ): String = when (id) {
     MenuId.PERMS        -> "権限を開く / Open permissions"
     MenuId.OPEN         -> "手書きパネルを展開 / Open overlay"
@@ -296,6 +463,10 @@ private fun menuLabel(
         .let { "外枠色 ${it.ja} / Frame color: ${it.en}" }
     MenuId.CANVAS_ALPHA -> "中央枠色 ${canvasAlpha}% / Canvas opacity ${canvasAlpha}%"
     MenuId.STOCK_ALPHA  -> "グリフ5枚枠色 ${stockAlpha}% / Stock panel opacity ${stockAlpha}%"
+    MenuId.SHADOW_ENABLED -> if (shadowEnabled) "なぞり線シャドウ ON / Stroke shadow ON"
+                             else               "なぞり線シャドウ OFF / Stroke shadow OFF"
+    MenuId.SHADOW_COLOR -> GlyphSettings.paletteNameOf(shadowColor)
+        .let { "シャドウ色 ${it.ja} / Shadow color: ${it.en}" }
 }
 
 // === メニューボタン単体（並び替えは呼び出し側の≡ハンドルが担当） =========
@@ -397,7 +568,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
 
                 Text("【権利表示】")
-                Text("© 2025 GlyphDrawer Project. All rights reserved.")
+                Text("© 2025–2026 GlyphDrawer Project. All rights reserved.")
 
                 Text("本アプリは、各種ゲーム等で用いられるグリフ／シンボル入力パターンの練習およびメモを目的としたツールです。")
                 Text("本アプリは、特定の企業・団体・サービスとは無関係の、個人による非公式ツールとして提供されています。")

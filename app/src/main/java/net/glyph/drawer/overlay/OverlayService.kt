@@ -76,6 +76,9 @@ private object OverlayStyle {
     const val THUMB_STROKE_WIDTH = 3f
     const val THUMB_PAD = 6f             // サムネ内の余白（px）
 
+    // ★ なぞり線シャドウ：右下に3pxほどズラした同形の線を先に描いて白飛びを防ぐ
+    const val SHADOW_OFFSET = 3f
+
     const val CANVAS_ASPECT = 0.92f      // 中央キャンバスの縦横比（やや縦長）
 
     // OPEN/CLOSE用の色マル＆ボタン寸法
@@ -147,11 +150,15 @@ class OverlayService : LifecycleService() {
     private var frameColor by mutableStateOf(Color(GlyphSettings.DEFAULT_FRAME_COLOR))
     private var canvasBg by mutableStateOf(OverlayStyle.DRAW_BG)
     private var stockBg by mutableStateOf(OverlayStyle.STOCK_SLOT_BG)
+    private var shadowEnabled by mutableStateOf(GlyphSettings.DEFAULT_SHADOW_ENABLED)
+    private var shadowColor by mutableStateOf(Color(GlyphSettings.DEFAULT_SHADOW_COLOR))
 
     private fun reloadSettings() {
         scaleLimit = GlyphSettings.scaleLimit(this)
         glyphColor = Color(GlyphSettings.glyphColor(this))
         frameColor = Color(GlyphSettings.frameColor(this))
+        shadowEnabled = GlyphSettings.shadowEnabled(this)
+        shadowColor = Color(GlyphSettings.shadowColor(this))
         // 中央キャンバス：色味(EEEEFF)は固定、不透明度だけユーザー指定
         val a = (GlyphSettings.canvasAlpha(this) * 255 / 100).coerceIn(0, 255)
         canvasBg = Color(0xEE, 0xEE, 0xFF, a)
@@ -412,6 +419,17 @@ class OverlayService : LifecycleService() {
                         }
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
+                        // ★ シャドウ：本線と同形を右下に3pxズラして先に描く（背景がほぼ白のとき白飛び防止）
+                        if (shadowEnabled) {
+                            current.windowed(2) { (s, e) ->
+                                drawLine(
+                                    color = shadowColor,
+                                    start = Offset(s.x + OverlayStyle.SHADOW_OFFSET, s.y + OverlayStyle.SHADOW_OFFSET),
+                                    end = Offset(e.x + OverlayStyle.SHADOW_OFFSET, e.y + OverlayStyle.SHADOW_OFFSET),
+                                    strokeWidth = OverlayStyle.CURRENT_STROKE_WIDTH
+                                )
+                            }
+                        }
                         current.windowed(2) { (s, e) ->
                             drawLine(
                                 color = glyphColor,   // ★グリフ色（設定・既定はオレンジ）
@@ -485,6 +503,17 @@ class OverlayService : LifecycleService() {
             val offY = OverlayStyle.THUMB_PAD
 
             // 位置も大きさも「元キャンバス基準」を維持（＝左上アンカー）
+            // ★ シャドウ：サムネ側も同じ形を右下に3pxズラして先に描く
+            if (shadowEnabled) {
+                stroke.points.windowed(2) { (s, e) ->
+                    drawLine(
+                        color = shadowColor,
+                        start = Offset(s.x * scale + offX + OverlayStyle.SHADOW_OFFSET, s.y * scale + offY + OverlayStyle.SHADOW_OFFSET),
+                        end = Offset(e.x * scale + offX + OverlayStyle.SHADOW_OFFSET, e.y * scale + offY + OverlayStyle.SHADOW_OFFSET),
+                        strokeWidth = OverlayStyle.THUMB_STROKE_WIDTH
+                    )
+                }
+            }
             stroke.points.windowed(2) { (s, e) ->
                 drawLine(
                     color = glyphColor,   // ★サムネの線もグリフ色設定に連動

@@ -12,18 +12,22 @@ import android.content.Context
 object GlyphSettings {
 
     private const val PREF = "overlay_settings_pref"
-    private const val KEY_SCALE_LIMIT  = "scale_limit_pct"
-    private const val KEY_GLYPH_COLOR  = "glyph_color_argb"
-    private const val KEY_FRAME_COLOR  = "frame_color_argb"
-    private const val KEY_CANVAS_ALPHA = "canvas_alpha_pct"
-    private const val KEY_STOCK_ALPHA  = "stock_alpha_pct"
+    private const val KEY_SCALE_LIMIT    = "scale_limit_pct"
+    private const val KEY_GLYPH_COLOR    = "glyph_color_argb"
+    private const val KEY_FRAME_COLOR    = "frame_color_argb"
+    private const val KEY_CANVAS_ALPHA   = "canvas_alpha_pct"
+    private const val KEY_STOCK_ALPHA    = "stock_alpha_pct"
+    private const val KEY_SHADOW_ENABLED = "shadow_enabled"
+    private const val KEY_SHADOW_COLOR   = "shadow_color_argb"
 
     // ===== 既定値（従来のハードコード値と同じ見た目） =====
-    const val DEFAULT_SCALE_LIMIT  = 50
-    const val DEFAULT_GLYPH_COLOR  = 0xFFF57C00.toInt()  // オレンジ（従来の CURRENT_STROKE）
-    const val DEFAULT_FRAME_COLOR  = 0xFFFF0000.toInt()  // 赤（従来の border 色）
-    const val DEFAULT_CANVAS_ALPHA = 12                  // ≒従来の α0x1E(30/255)
-    const val DEFAULT_STOCK_ALPHA  = 22                  // ≒従来の α0x37(55/255)
+    const val DEFAULT_SCALE_LIMIT    = 50
+    const val DEFAULT_GLYPH_COLOR    = 0xFFF57C00.toInt()  // オレンジ（従来の CURRENT_STROKE）
+    const val DEFAULT_FRAME_COLOR    = 0xFFFF0000.toInt()  // 赤（従来の border 色）
+    const val DEFAULT_CANVAS_ALPHA   = 12                  // ≒従来の α0x1E(30/255)
+    const val DEFAULT_STOCK_ALPHA    = 22                  // ≒従来の α0x37(55/255)
+    const val DEFAULT_SHADOW_ENABLED = false               // 既定はOFF（従来の見た目を維持）
+    const val DEFAULT_SHADOW_COLOR   = 0xFF000000.toInt()  // 黒（白飛び対策の既定色）
 
     // ===== タップで巡回する選択肢 =====
     val SCALE_LIMIT_CHOICES = listOf(50, 55, 60, 65, 70, 75, 80, 85, 90, 95)
@@ -56,11 +60,13 @@ object GlyphSettings {
     // ===== 読出し =====
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
-    fun scaleLimit(ctx: Context): Int  = sp(ctx).getInt(KEY_SCALE_LIMIT, DEFAULT_SCALE_LIMIT)
-    fun glyphColor(ctx: Context): Int  = sp(ctx).getInt(KEY_GLYPH_COLOR, DEFAULT_GLYPH_COLOR)
-    fun frameColor(ctx: Context): Int  = sp(ctx).getInt(KEY_FRAME_COLOR, DEFAULT_FRAME_COLOR)
-    fun canvasAlpha(ctx: Context): Int = sp(ctx).getInt(KEY_CANVAS_ALPHA, DEFAULT_CANVAS_ALPHA)
-    fun stockAlpha(ctx: Context): Int  = sp(ctx).getInt(KEY_STOCK_ALPHA, DEFAULT_STOCK_ALPHA)
+    fun scaleLimit(ctx: Context): Int      = sp(ctx).getInt(KEY_SCALE_LIMIT, DEFAULT_SCALE_LIMIT)
+    fun glyphColor(ctx: Context): Int      = sp(ctx).getInt(KEY_GLYPH_COLOR, DEFAULT_GLYPH_COLOR)
+    fun frameColor(ctx: Context): Int      = sp(ctx).getInt(KEY_FRAME_COLOR, DEFAULT_FRAME_COLOR)
+    fun canvasAlpha(ctx: Context): Int     = sp(ctx).getInt(KEY_CANVAS_ALPHA, DEFAULT_CANVAS_ALPHA)
+    fun stockAlpha(ctx: Context): Int      = sp(ctx).getInt(KEY_STOCK_ALPHA, DEFAULT_STOCK_ALPHA)
+    fun shadowEnabled(ctx: Context): Boolean = sp(ctx).getBoolean(KEY_SHADOW_ENABLED, DEFAULT_SHADOW_ENABLED)
+    fun shadowColor(ctx: Context): Int     = sp(ctx).getInt(KEY_SHADOW_COLOR, DEFAULT_SHADOW_COLOR)
 
     // ===== 保存 =====
     fun setScaleLimit(ctx: Context, v: Int)  = sp(ctx).edit().putInt(KEY_SCALE_LIMIT, v).apply()
@@ -68,4 +74,6 @@ object GlyphSettings {
     fun setFrameColor(ctx: Context, v: Int)  = sp(ctx).edit().putInt(KEY_FRAME_COLOR, v).apply()
     fun setCanvasAlpha(ctx: Context, v: Int) = sp(ctx).edit().putInt(KEY_CANVAS_ALPHA, v).apply()
     fun setStockAlpha(ctx: Context, v: Int)  = sp(ctx).edit().putInt(KEY_STOCK_ALPHA, v).apply()
+    fun setShadowEnabled(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean(KEY_SHADOW_ENABLED, v).apply()
+    fun setShadowColor(ctx: Context, v: Int)       = sp(ctx).edit().putInt(KEY_SHADOW_COLOR, v).apply()
 }
